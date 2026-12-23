@@ -155,6 +155,30 @@ async function aposExpedir(r, user) {
   return liberarPorRota(r.id, user, 'Rota expedida');
 }
 
+// ---------- notas fiscais ----------
+const nfNum = (v) => { const s = String(v ?? '').trim(); return /^\d+(\.0+)?$/.test(s) ? String(parseInt(s, 10)) : s.toUpperCase(); };
+const nfTipo = (canal, padrao) => { const c = norm(canal); return c.includes('VET') ? 'VET' : (c.includes('VD') || c === 'PA' || c.includes('VENDA')) ? 'VD' : padrao; };
+async function indiceRotas(tipo, data, cache) {
+  const k = `${tipo}|${data}`;
+  if (!cache[k]) {
+    const rotas = Object.values(await rotasDoDia(tipo, data));
+    const byK = {}; const byRT = {};
+    rotas.forEach((r) => { byK[chaveRota(r)] ||= r; byRT[chaveRotaTransp(r)] ||= r; });
+    cache[k] = { byK, byRT };
+  }
+  return cache[k];
+}
+async function rotaDaNota(n, cache) {
+  const idx = await indiceRotas(n.tipo, n.data, cache);
+  return idx.byK[chaveRota(n)] || idx.byRT[chaveRotaTransp(n)] || null;
+}
+const resumoRota = (r) => (r ? {
+  id: r.id, tipo: r.tipo, data: r.data, rota: r.rota, motorista: r.motorista, transportadora: r.transportadora, peso: r.peso,
+  status: r.status, previsto: r.previsto || '', chegada: r.chegada, saida: r.saida, doca: r.doca, fotos: r.fotos || [],
+  responsaveis: r.responsaveis || [], separadores: r.separadores || [], conferentes: r.conferentes || [], expedidores: r.expedidores || [],
+  teveErro: r.teveErro ?? null, erros: r.erros || [], obs: r.obs || '', log: r.log || [],
+} : null);
+
 // ---------- handlers ----------
 const actions = {
   async bootstrap(b, user) {
@@ -292,7 +316,7 @@ const actions = {
     return out;
   },
 
-  async importar({ tipo, novas = [], atualizar = [] }, user) {
+  async importar({ tipo, novas = [], atualizar = [], notas = [] }, user) {
     checkTipo(tipo); need(user, 'lider');
     const porData = {};
     novas.forEach((n) => { if (isData(n.data)) (porData[n.data] ||= []).push(n); });
@@ -324,7 +348,50 @@ const actions = {
     }
     let vinculadas = 0;
     if (tipo === 'VD') for (const d of Object.keys(porData)) vinculadas += await vincularPreReservas(d, user);
-    return { criadas, atualizadas, ignoradas, vinculadas };
+    // notas fiscais da aba Rotas_Notas
+    let notasGravadas = 0; let notasSemRota = 0;
+    const nfDia = {}; const nfPorNum = {}; const cache = {};
+    for (const n of notas) {
+      const nf = nfNum(n.nf);
+      if (!nf || !isData(n.data) || !String(n.rota ?? '').trim()) continue;
+      const reg = {
+        nf, pedido: String(n.pedido ?? '').trim(), data: n.data, rota: String(n.rota).trim(),
+        motorista: String(n.motorista ?? '').trim(), transportadora: String(n.transportadora ?? '').trim().toUpperCase(),
+        canal: String(n.canal ?? '').trim().toUpperCase() || tipo, tipo: nfTipo(n.canal, tipo),
+        extras: n.extras && typeof n.extras === 'object' ? n.extras : {}, importadoEm: nowISO(), importadoPor: user.nome,
+      };
+      if (!(await rotaDaNota(reg, cache))) notasSemRota++;
+      const campo = `${nf}|${normRota(reg.rota)}|${reg.tipo}`;
+      (nfDia[reg.data] ||= {})[campo] = reg;
+      (nfPorNum[nf] ||= {})[`${reg.data}|${normRota(reg.rota)}|${reg.tipo}`] = reg;
+      notasGravadas++;
+    }
+    for (const [d, obj] of Object.entries(nfDia)) { await hSetMany(`nfdia:${d}`, obj); await sAdd('nfdatas', d); }
+    for (const [nf, obj] of Object.entries(nfPorNum)) await hSetMany(`nf:${nf}`, obj);
+    return { criadas, atualizadas, ignoradas, vinculadas, notasGravadas, notasSemRota };
+  },
+
+  async nfBuscar({ q }) {
+    const nf = nfNum(q);
+    if (!nf) fail('Informe a nota fiscal');
+    const regs = Object.values(await hAll(`nf:${nf}`)).sort((a, b) => b.data.localeCompare(a.data));
+    const cache = {};
+    const out = [];
+    for (const r of regs) out.push({ ...r, rotaInfo: resumoRota(await rotaDaNota(r, cache)) });
+    return out;
+  },
+
+  async nfPeriodo({ de, ate }) {
+    if (!isData(de) || !isData(ate)) fail('Período inválido');
+    const datas = (await sMembers('nfdatas')).filter((d) => d >= de && d <= ate).sort();
+    const cache = {}; const out = [];
+    for (const d of datas) {
+      for (const r of Object.values(await hAll(`nfdia:${d}`))) {
+        const rota = await rotaDaNota(r, cache);
+        out.push({ ...r, rotaInfo: rota ? { id: rota.id, tipo: rota.tipo, status: rota.status, chegada: rota.chegada, saida: rota.saida, doca: rota.doca, fotos: rota.fotos || [], responsaveis: rota.responsaveis || [], peso: rota.peso } : null });
+      }
+    }
+    return out;
   },
 
   async rotaIncluir({ tipo, rota }, user) {
