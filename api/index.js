@@ -381,6 +381,19 @@ const actions = {
     return out;
   },
 
+  // notas fiscais ligadas a uma rota (mesma regra da consulta de NF)
+  async nfRota({ tipo, data, id }) {
+    checkTipo(tipo);
+    const rota = await getRota(tipo, data, id);
+    const cache = {}; const out = [];
+    for (const n of Object.values(await hAll(`nfdia:${data}`))) {
+      if (n.tipo !== tipo) continue;
+      const r = await rotaDaNota(n, cache);
+      if (r && r.id === rota.id) out.push({ nf: n.nf, pedido: n.pedido || '' });
+    }
+    return out.sort((a, b) => a.nf.localeCompare(b.nf, 'pt-BR', { numeric: true }));
+  },
+
   async nfPeriodo({ de, ate }) {
     if (!isData(de) || !isData(ate)) fail('Período inválido');
     const datas = (await sMembers('nfdatas')).filter((d) => d >= de && d <= ate).sort();
