@@ -671,10 +671,13 @@ function rotaModal(x, onSaved) {
       ${x.tipo === 'VD' ? camposVD : camposVET}
       <div class="sec-t">Foto do ${x.tipo === 'VD' ? 'espelho' : 'romaneio'} assinado</div>${fotosHTML(x.fotos, ro)}
       <label class="f">Observação<textarea class="in" id="rmObs" ${ro ? 'readonly' : ''}>${esc(x.obs)}</textarea></label>
+      <details class="nf-rota-box" id="rmNfs"><summary><span class="nf-sum">Notas fiscais e pedidos da rota</span> <span class="tag" id="rmNfN">…</span></summary>
+        <div id="rmNfBody"><div class="spin" style="padding:12px">Carregando…</div></div></details>
       <details><summary class="small" style="cursor:pointer;color:var(--ink-2)">Histórico de alterações (${(x.log || []).length})</summary><div class="logs">${(x.log || []).map((l) => `<div>${fmtDHfull(l.em)} · <b>${esc(l.por)}</b> · ${esc(l.acao)}</div>`).join('')}</div></details>`,
     foot: `${can('coordenador') ? '<button class="btn danger left" id="rmDel">Excluir rota</button>' : ''}<button class="btn" data-close>Fechar</button>${ro ? '' : '<button class="btn pri" id="rmOk">Salvar alterações</button>'}`,
     onMount: (m, close) => {
       bindPickers(m); bindErros(m); bindFotos(m, x);
+      carregarNfsRota(m, x);
       $('#rmDel', m)?.addEventListener('click', async () => {
         if (!(await confirmBox(`Excluir a rota <b>${esc(x.rota)}</b> (${esc(x.transportadora)}) de ${fmtData(x.data)}? Reservas de stage vinculadas serão liberadas.`, 'Excluir'))) return;
         await run(() => api('rotaExcluir', { tipo: x.tipo, data: x.data, id: x.id }), 'Rota excluída');
@@ -694,6 +697,36 @@ function rotaModal(x, onSaved) {
       });
     },
   });
+}
+
+// lista de NFs e pedidos da rota, com cópia
+async function carregarNfsRota(m, x) {
+  const body = $('#rmNfBody', m); const n = $('#rmNfN', m);
+  let lista = [];
+  try { lista = await api('nfRota', { tipo: x.tipo, data: x.data, id: x.id }); } catch (e) { body.innerHTML = `<p class="small" style="color:var(--ocup)">${esc(e.message)}</p>`; n.textContent = '!'; return; }
+  n.textContent = `${lista.length} NF${lista.length === 1 ? '' : 's'}`;
+  if (!lista.length) { body.innerHTML = '<p class="small" style="color:var(--ink-2);margin:8px 0 0">Nenhuma nota fiscal desta rota no arquivo do dia. Envie o arquivo com a aba de notas (Rotas_Notas) em Arquivo do dia.</p>'; return; }
+  body.innerHTML = `<div class="row" style="margin:10px 0 8px;gap:8px">
+      <button type="button" class="btn sm" data-cp="tudo">Copiar NFs e pedidos</button>
+      <button type="button" class="btn sm" data-cp="nf">Copiar só as NFs</button>
+      <button type="button" class="btn sm" data-cp="ped">Copiar só os pedidos</button></div>
+    <div class="tbl-wrap" style="max-height:260px"><table class="tbl"><thead><tr><th class="num-r">#</th><th>Nota fiscal</th><th>Pedido</th></tr></thead><tbody>
+    ${lista.map((r, i) => `<tr><td class="num-r muted">${i + 1}</td><td class="nf-num">${esc(r.nf)}</td><td class="small nowrap">${esc(r.pedido) || '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+  body.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-cp]'); if (!b) return;
+    const txt = b.dataset.cp === 'nf' ? lista.map((r) => r.nf).join('\n')
+      : b.dataset.cp === 'ped' ? lista.map((r) => r.pedido).filter(Boolean).join('\n')
+        : ['NF\tPedido', ...lista.map((r) => `${r.nf}\t${r.pedido}`)].join('\n');
+    const ok = await copiarTexto(txt);
+    toast(ok ? `${b.dataset.cp === 'ped' ? 'Pedidos copiados' : b.dataset.cp === 'nf' ? 'NFs copiadas' : 'NFs e pedidos copiados'} (${lista.length})` : 'Não foi possível copiar. Selecione a lista e copie manualmente.', !ok);
+  });
+}
+async function copiarTexto(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; } catch { /* tenta o método antigo */ }
+  try {
+    const t = document.createElement('textarea'); t.value = txt; t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok;
+  } catch { return false; }
 }
 
 function incluirModal(tipo, data) {

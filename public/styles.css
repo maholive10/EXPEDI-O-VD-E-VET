@@ -164,6 +164,10 @@ textarea.in { min-height: 70px; resize: vertical; }
 .esp-lista figcaption { font-size: 13px; color: var(--ink-2); margin-top: 6px; }
 @media (max-width: 900px) { .nf-grid { grid-template-columns: 1fr; } .nf-fields { grid-template-columns: 1fr 1fr; } .nf-busca { flex-wrap: wrap; } .nf-busca .grow { max-width: none; } }
 
+.nf-rota-box { border: 1px solid var(--line); border-radius: var(--r-s); padding: 10px 14px; }
+.nf-rota-box summary { cursor: pointer; font-weight: 600; }
+.nf-sum { font: 700 17px var(--cond); }
+
 /* ---------- tabelas ---------- */
 .tbl-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-m); overflow: auto; }
 table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
